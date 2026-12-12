@@ -24,18 +24,18 @@ interface HeroMediaItem {
 
 const HERO_MEDIA: HeroMediaItem[] = [
   {
-    id: 'temple-trishul-sky',
-    type: 'image',
-    src: '/assets/aistudio/images__33__8960be32.jpg',
-    alt: 'त्र्यंबकेश्वर ज्योतिर्लिंग मंदिर एवं पवित्र त्रिशूल दर्शन',
-    caption: 'श्री त्र्यंबकेश्वर ज्योतिर्लिंग मंदिर',
-  },
-  {
     id: 'garbhagriha-aarti-video',
     type: 'video',
     src: '/assets/aistudio/WhatsApp_Video_2026-12-12_at_9.17.32_PM_9c8ca5a7.mp4',
     alt: 'गर्भगृह में भगवान शिव की आरती एवं श्रृंगार दर्शन',
     caption: 'गर्भगृह आरती दर्शन',
+  },
+  {
+    id: 'temple-trishul-sky',
+    type: 'image',
+    src: '/assets/aistudio/images__33__8960be32.jpg',
+    alt: 'त्र्यंबकेश्वर ज्योतिर्लिंग मंदिर एवं पवित्र त्रिशूल दर्शन',
+    caption: 'श्री त्र्यंबकेश्वर ज्योतिर्लिंग मंदिर',
   },
   {
     id: 'temple-courtyard',
@@ -72,6 +72,7 @@ export function Hero({ onScrollToBooking }: HeroProps) {
   const [isPaused, setIsPaused] = useState(false);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const cardVideoRef = useRef<HTMLVideoElement | null>(null);
+  const needsInteractionUnmuteRef = useRef(false);
 
   const currentMedia = HERO_MEDIA[currentIndex];
 
@@ -83,6 +84,7 @@ export function Hero({ onScrollToBooking }: HeroProps) {
     setCurrentIndex((prev) => (prev - 1 + HERO_MEDIA.length) % HERO_MEDIA.length);
   };
 
+  // Auto-advance slides one by one
   useEffect(() => {
     const prefersReducedMotion = window.matchMedia(
       '(prefers-reduced-motion: reduce)'
@@ -99,21 +101,65 @@ export function Hero({ onScrollToBooking }: HeroProps) {
     return () => window.clearTimeout(timer);
   }, [currentIndex, currentMedia.type, isPaused]);
 
+  // Unlock unmuted audio on first page gesture if browser blocked initial unmuted autoplay
   useEffect(() => {
+    const unlockAudio = () => {
+      const bgVideo = bgVideoRef.current;
+      if (!bgVideo || !needsInteractionUnmuteRef.current) return;
+      bgVideo.muted = false;
+      bgVideo.volume = 1;
+      bgVideo
+        .play()
+        .then(() => {
+          needsInteractionUnmuteRef.current = false;
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+    window.addEventListener('touchstart', unlockAudio, { passive: true });
+
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
+      window.removeEventListener('touchstart', unlockAudio);
+    };
+  }, []);
+
+  // Synchronize video playback & attempt immediate unmuted playback on entry
+  useEffect(() => {
+    const bgVideo = bgVideoRef.current;
+    const cardVideo = cardVideoRef.current;
+
     if (currentMedia.type === 'video') {
-      [bgVideoRef.current, cardVideoRef.current].forEach((videoEl) => {
-        if (!videoEl) return;
-        videoEl.currentTime = 0;
+      if (bgVideo) {
+        bgVideo.currentTime = 0;
+        bgVideo.muted = false;
+        bgVideo.volume = 1;
         if (!isPaused) {
-          videoEl.play().catch(() => {
-            // Autoplay may be restricted in some environments; timer still advances cleanly
+          bgVideo.play().catch(() => {
+            // Browser blocked unmuted autoplay before gesture: play muted and unmute on first tap/click
+            needsInteractionUnmuteRef.current = true;
+            bgVideo.muted = true;
+            bgVideo.play().catch(() => {});
           });
         } else {
-          videoEl.pause();
+          bgVideo.pause();
         }
-      });
+      }
+
+      if (cardVideo) {
+        cardVideo.currentTime = 0;
+        cardVideo.muted = true; // Keep preview card muted so audio plays cleanly once via bgVideo
+        if (!isPaused) {
+          cardVideo.play().catch(() => {});
+        } else {
+          cardVideo.pause();
+        }
+      }
     } else {
-      [bgVideoRef.current, cardVideoRef.current].forEach((videoEl) => {
+      [bgVideo, cardVideo].forEach((videoEl) => {
         if (videoEl && !videoEl.paused) {
           videoEl.pause();
         }
@@ -146,9 +192,9 @@ export function Hero({ onScrollToBooking }: HeroProps) {
                   <video
                     ref={bgVideoRef}
                     src={item.src}
-                    muted
+                    autoPlay
                     playsInline
-                    preload="metadata"
+                    preload="auto"
                     onEnded={() => {
                       if (isActive) goToNext();
                     }}
@@ -217,7 +263,7 @@ export function Hero({ onScrollToBooking }: HeroProps) {
                 </button>
               </div>
 
-              {/* Clean Slide Controls (Mobile & Desktop) */}
+              {/* Clean Slide Controls */}
               <div className="mt-8 pt-5 border-t border-white/15 flex flex-wrap items-center justify-between gap-4 max-w-xl">
                 <p className="text-xs sm:text-sm font-medium text-[#CBD5E1]">
                   {currentMedia.caption}
@@ -280,9 +326,10 @@ export function Hero({ onScrollToBooking }: HeroProps) {
                         <video
                           ref={cardVideoRef}
                           src={item.src}
+                          autoPlay
                           muted
                           playsInline
-                          preload="metadata"
+                          preload="auto"
                           className="w-full h-full object-cover object-center"
                         />
                       ) : (
