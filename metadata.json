@@ -1,0 +1,6 @@
+{
+  "name": "Pandit Akhilesh Guruji | Trimbakeshwar",
+  "description": "Pandit Akhilesh Guruji Trimbakeshwar. पूजा पाठ एवं धार्मिक अनुष्ठान के लिए WhatsApp से संपर्क करें।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
