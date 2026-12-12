@@ -72,8 +72,13 @@ export function Hero({ onScrollToBooking }: HeroProps) {
   const [isPaused, setIsPaused] = useState(false);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const cardVideoRef = useRef<HTMLVideoElement | null>(null);
-  const userActivatedRef = useRef(false);
-  const pendingUnmuteRef = useRef(false);
+  const audioUnlockedRef = useRef(false);
+  const currentIndexRef = useRef(currentIndex);
+  const isPausedRef = useRef(isPaused);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  currentIndexRef.current = currentIndex;
+  isPausedRef.current = isPaused;
 
   const currentMedia = HERO_MEDIA[currentIndex];
 
@@ -102,79 +107,121 @@ export function Hero({ onScrollToBooking }: HeroProps) {
     return () => window.clearTimeout(timer);
   }, [currentIndex, currentMedia.type, isPaused]);
 
-  // Unlock sound seamlessly on the very first tap/click anywhere without pausing/restarting video
+  // Unlock sound on genuine click/tap/keydown (ignoring scroll swipes so video never stalls)
   useEffect(() => {
-    const handleFirstUserActivation = () => {
-      userActivatedRef.current = true;
+    const unlockVideoAudio = () => {
       const bgVideo = bgVideoRef.current;
       if (!bgVideo) return;
 
-      if (pendingUnmuteRef.current || bgVideo.muted) {
-        bgVideo.muted = false;
-        bgVideo.volume = 1;
-        if (bgVideo.paused && !isPaused) {
-          bgVideo.play().catch(() => {});
-        }
-        pendingUnmuteRef.current = false;
+      const isVideoActive = HERO_MEDIA[currentIndexRef.current]?.type === 'video';
+      if (!isVideoActive || isPausedRef.current) return;
+
+      if (!bgVideo.muted && !bgVideo.paused) {
+        audioUnlockedRef.current = true;
+        return;
+      }
+
+      bgVideo.muted = false;
+      bgVideo.volume = 1;
+      bgVideo
+        .play()
+        .then(() => {
+          audioUnlockedRef.current = true;
+        })
+        .catch(() => {
+          // Keep playing muted rather than letting browser pause the video
+          bgVideo.muted = true;
+          if (bgVideo.paused) {
+            bgVideo.play().catch(() => {});
+          }
+        });
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (touch) {
+        touchStartRef.current = { x: touch.clientX, y: touch.clientY };
       }
     };
 
-    document.addEventListener('click', handleFirstUserActivation, {
+    const handleTouchEnd = (e: TouchEvent) => {
+      const start = touchStartRef.current;
+      const touch = e.changedTouches[0];
+      touchStartRef.current = null;
+      if (!start || !touch) return;
+
+      const dx = Math.abs(touch.clientX - start.x);
+      const dy = Math.abs(touch.clientY - start.y);
+      // Only treat as a genuine tap (not a scroll/swipe)
+      if (dx < 10 && dy < 10) {
+        unlockVideoAudio();
+      }
+    };
+
+    document.addEventListener('click', unlockVideoAudio, { capture: true });
+    document.addEventListener('keydown', unlockVideoAudio, { capture: true });
+    document.addEventListener('touchstart', handleTouchStart, {
       capture: true,
       passive: true,
     });
-    document.addEventListener('touchend', handleFirstUserActivation, {
-      capture: true,
-      passive: true,
-    });
-    document.addEventListener('keydown', handleFirstUserActivation, {
+    document.addEventListener('touchend', handleTouchEnd, {
       capture: true,
       passive: true,
     });
 
     return () => {
-      document.removeEventListener('click', handleFirstUserActivation, true);
-      document.removeEventListener('touchend', handleFirstUserActivation, true);
-      document.removeEventListener('keydown', handleFirstUserActivation, true);
+      document.removeEventListener('click', unlockVideoAudio, true);
+      document.removeEventListener('keydown', unlockVideoAudio, true);
+      document.removeEventListener('touchstart', handleTouchStart, true);
+      document.removeEventListener('touchend', handleTouchEnd, true);
     };
-  }, [isPaused]);
+  }, []);
 
-  // Synchronize video playback on slide entry
+  // Synchronize video playback on slide entry & play/pause toggle
   useEffect(() => {
     const bgVideo = bgVideoRef.current;
     const cardVideo = cardVideoRef.current;
 
     if (currentMedia.type === 'video') {
       if (bgVideo) {
-        bgVideo.currentTime = 0;
-        if (!isPaused) {
-          // Try unmuted first; if mobile browser blocks unmuted autoplay before first tap,
-          // keep video playing muted and unmute instantaneously on the user's first tap.
+        if (isPaused) {
+          bgVideo.pause();
+        } else {
+          // Reset to start only when entering video slide (not when resuming from pause)
+          if (bgVideo.ended) {
+            bgVideo.currentTime = 0;
+          }
           bgVideo.muted = false;
           bgVideo.volume = 1;
-          bgVideo.play().catch(() => {
-            pendingUnmuteRef.current = true;
-            bgVideo.muted = true;
-            bgVideo.play().catch(() => {});
-          });
-        } else {
-          bgVideo.pause();
+          bgVideo
+            .play()
+            .then(() => {
+              audioUnlockedRef.current = true;
+            })
+            .catch(() => {
+              // Browser blocked unmuted autoplay before first tap: play muted seamlessly
+              bgVideo.muted = true;
+              bgVideo.play().catch(() => {});
+            });
         }
       }
 
       if (cardVideo) {
-        cardVideo.currentTime = 0;
-        cardVideo.muted = true; // Keep preview card muted so audio plays cleanly once via bgVideo
-        if (!isPaused) {
-          cardVideo.play().catch(() => {});
-        } else {
+        cardVideo.muted = true;
+        if (isPaused) {
           cardVideo.pause();
+        } else {
+          if (cardVideo.ended) {
+            cardVideo.currentTime = 0;
+          }
+          cardVideo.play().catch(() => {});
         }
       }
     } else {
       [bgVideo, cardVideo].forEach((videoEl) => {
-        if (videoEl && !videoEl.paused) {
+        if (videoEl) {
           videoEl.pause();
+          videoEl.currentTime = 0;
         }
       });
     }
@@ -205,15 +252,13 @@ export function Hero({ onScrollToBooking }: HeroProps) {
                   <video
                     ref={bgVideoRef}
                     src={item.src}
-                    autoPlay
-                    muted
                     playsInline
                     preload="auto"
                     onCanPlay={(e) => {
                       const vid = e.currentTarget;
                       if (isActive && !isPaused && vid.paused) {
+                        vid.muted = !audioUnlockedRef.current;
                         vid.play().catch(() => {
-                          pendingUnmuteRef.current = true;
                           vid.muted = true;
                           vid.play().catch(() => {});
                         });
@@ -350,7 +395,6 @@ export function Hero({ onScrollToBooking }: HeroProps) {
                         <video
                           ref={cardVideoRef}
                           src={item.src}
-                          autoPlay
                           muted
                           playsInline
                           preload="auto"
