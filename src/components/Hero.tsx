@@ -72,7 +72,8 @@ export function Hero({ onScrollToBooking }: HeroProps) {
   const [isPaused, setIsPaused] = useState(false);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const cardVideoRef = useRef<HTMLVideoElement | null>(null);
-  const needsInteractionUnmuteRef = useRef(false);
+  const userActivatedRef = useRef(false);
+  const pendingUnmuteRef = useRef(false);
 
   const currentMedia = HERO_MEDIA[currentIndex];
 
@@ -101,33 +102,44 @@ export function Hero({ onScrollToBooking }: HeroProps) {
     return () => window.clearTimeout(timer);
   }, [currentIndex, currentMedia.type, isPaused]);
 
-  // Unlock unmuted audio on first page gesture if browser blocked initial unmuted autoplay
+  // Unlock sound seamlessly on the very first tap/click anywhere without pausing/restarting video
   useEffect(() => {
-    const unlockAudio = () => {
+    const handleFirstUserActivation = () => {
+      userActivatedRef.current = true;
       const bgVideo = bgVideoRef.current;
-      if (!bgVideo || !needsInteractionUnmuteRef.current) return;
-      bgVideo.muted = false;
-      bgVideo.volume = 1;
-      bgVideo
-        .play()
-        .then(() => {
-          needsInteractionUnmuteRef.current = false;
-        })
-        .catch(() => {});
+      if (!bgVideo) return;
+
+      if (pendingUnmuteRef.current || bgVideo.muted) {
+        bgVideo.muted = false;
+        bgVideo.volume = 1;
+        if (bgVideo.paused && !isPaused) {
+          bgVideo.play().catch(() => {});
+        }
+        pendingUnmuteRef.current = false;
+      }
     };
 
-    window.addEventListener('pointerdown', unlockAudio, { passive: true });
-    window.addEventListener('keydown', unlockAudio, { passive: true });
-    window.addEventListener('touchstart', unlockAudio, { passive: true });
+    document.addEventListener('click', handleFirstUserActivation, {
+      capture: true,
+      passive: true,
+    });
+    document.addEventListener('touchend', handleFirstUserActivation, {
+      capture: true,
+      passive: true,
+    });
+    document.addEventListener('keydown', handleFirstUserActivation, {
+      capture: true,
+      passive: true,
+    });
 
     return () => {
-      window.removeEventListener('pointerdown', unlockAudio);
-      window.removeEventListener('keydown', unlockAudio);
-      window.removeEventListener('touchstart', unlockAudio);
+      document.removeEventListener('click', handleFirstUserActivation, true);
+      document.removeEventListener('touchend', handleFirstUserActivation, true);
+      document.removeEventListener('keydown', handleFirstUserActivation, true);
     };
-  }, []);
+  }, [isPaused]);
 
-  // Synchronize video playback & attempt immediate unmuted playback on entry
+  // Synchronize video playback on slide entry
   useEffect(() => {
     const bgVideo = bgVideoRef.current;
     const cardVideo = cardVideoRef.current;
@@ -135,12 +147,13 @@ export function Hero({ onScrollToBooking }: HeroProps) {
     if (currentMedia.type === 'video') {
       if (bgVideo) {
         bgVideo.currentTime = 0;
-        bgVideo.muted = false;
-        bgVideo.volume = 1;
         if (!isPaused) {
+          // Try unmuted first; if mobile browser blocks unmuted autoplay before first tap,
+          // keep video playing muted and unmute instantaneously on the user's first tap.
+          bgVideo.muted = false;
+          bgVideo.volume = 1;
           bgVideo.play().catch(() => {
-            // Browser blocked unmuted autoplay before gesture: play muted and unmute on first tap/click
-            needsInteractionUnmuteRef.current = true;
+            pendingUnmuteRef.current = true;
             bgVideo.muted = true;
             bgVideo.play().catch(() => {});
           });
@@ -193,8 +206,19 @@ export function Hero({ onScrollToBooking }: HeroProps) {
                     ref={bgVideoRef}
                     src={item.src}
                     autoPlay
+                    muted
                     playsInline
                     preload="auto"
+                    onCanPlay={(e) => {
+                      const vid = e.currentTarget;
+                      if (isActive && !isPaused && vid.paused) {
+                        vid.play().catch(() => {
+                          pendingUnmuteRef.current = true;
+                          vid.muted = true;
+                          vid.play().catch(() => {});
+                        });
+                      }
+                    }}
                     onEnded={() => {
                       if (isActive) goToNext();
                     }}
