@@ -8,6 +8,7 @@ import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
 import { AboutSection } from './components/AboutSection';
 import { ServicesSection } from './components/ServicesSection';
+import { GallerySection } from './components/GallerySection';
 import { BookingSection } from './components/BookingSection';
 import { ContactFooter } from './components/ContactFooter';
 
@@ -33,6 +34,7 @@ export default function App() {
         <Hero onScrollToBooking={scrollToBooking} />
         <AboutSection />
         <ServicesSection onSelectPujaForBooking={handleSelectPujaForBooking} />
+        <GallerySection />
         <BookingSection selectedPuja={selectedPuja} />
       </main>
       <ContactFooter />
